@@ -765,7 +765,7 @@ fn electron_opened(target: &str, command: &[String]) -> Result<ExitCode, String>
                 .envs(launch.env);
         }
         Some(Err(WrapperError::NotBash { .. })) | None => {
-            run.args(&app.args).envs(login);
+            run.args(&app.args).envs(login).envs(app.env.iter().cloned());
         }
         Some(Err(why)) => {
             eprintln!("domicile: {target} runs on the engine without what its wrappers set: {why}");

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use domicile_xdg::mime_apps::launch_command;
 
 use crate::electron_wrapper::compiled_wrapper_command;
+use crate::flatpak_app;
 
 /// How many wrapper scripts deep the program is followed. Packages wrap at
 /// most two or three times; more is a script naming itself.
@@ -37,6 +38,10 @@ pub struct ElectronApp {
     /// command given, else the entry's `Exec`. `None` for an app named by its
     /// path alone.
     pub command: Option<Vec<String>>,
+    /// What a Flatpak app's sandbox would set (`FLATPAK_ID`, XDG directories
+    /// under `~/.var/app/<id>`, its metadata's `[Environment]`); empty for any
+    /// other app. See [`crate::flatpak_app`].
+    pub env: Vec<(String, String)>,
 }
 
 /// Why no Electron app was found.
@@ -77,6 +82,29 @@ pub fn electron_app(
     application_dirs: &[PathBuf],
     path: Option<&OsStr>,
 ) -> Result<ElectronApp, ElectronError> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let installations = home.as_deref().map(|home| {
+        flatpak_app::Installations::of(home, |name| std::env::var_os(name).map(PathBuf::from))
+    });
+    electron_app_in(
+        target,
+        command,
+        here,
+        application_dirs,
+        path,
+        home.as_deref().zip(installations.as_ref()),
+    )
+}
+
+/// [`electron_app`], with the user's home and Flatpak's installations given.
+pub fn electron_app_in(
+    target: &str,
+    command: &[String],
+    here: &Path,
+    application_dirs: &[PathBuf],
+    path: Option<&OsStr>,
+    flatpak: Option<(&Path, &flatpak_app::Installations)>,
+) -> Result<ElectronApp, ElectronError> {
     let named_by_path = target.contains('/');
     let argv = match (command.is_empty(), named_by_path) {
         (false, _) => Some(command.to_vec()),
@@ -91,6 +119,30 @@ pub fn electron_app(
             Some(own_command(argv))
         }
     };
+    // A Flatpak app's files are where its deployment is, not where `flatpak`
+    // is; its main process runs outside the sandbox, with its environment.
+    if let (Some(run), Some((home, installations))) = (
+        argv.as_deref().and_then(flatpak_app::run_of),
+        flatpak,
+    ) {
+        let files = flatpak_app::files_of(&run.id, installations).ok_or_else(|| {
+            ElectronError::NotElectron {
+                target: target.to_string(),
+                from: format!("the Flatpak app {}, which isn't installed", run.id),
+            }
+        })?;
+        let resources =
+            flatpak_app::resources_in(&files).ok_or_else(|| ElectronError::NotElectron {
+                target: target.to_string(),
+                from: files.display().to_string(),
+            })?;
+        return Ok(ElectronApp {
+            resources,
+            args: run.args,
+            command: None,
+            env: flatpak_app::environment(&run.id, home, &files),
+        });
+    }
     let start = match &argv {
         Some(argv) if !named_by_path => program(&argv[0], target, here, path)?,
         _ => here.join(target),
@@ -112,6 +164,7 @@ pub fn electron_app(
             .map(|argv| argv[1..].to_vec())
             .unwrap_or_default(),
         command: argv,
+        env: Vec::new(),
     })
 }
 
