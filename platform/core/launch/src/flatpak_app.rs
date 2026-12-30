@@ -107,6 +107,8 @@ pub fn resources_in(files: &Path) -> Option<PathBuf> {
 /// What the sandbox would set for `id`: its own `FLATPAK_ID` and XDG
 /// directories under `~/.var/app/<id>`, then the `[Environment]` of the app's
 /// metadata (`files/../metadata`), so `userData` is where the app keeps it.
+/// `XDG_STATE_HOME` stays the desktop's: `electron-host` keeps the schemes an
+/// app registers there, and the desktop reads them from its own.
 pub fn environment(id: &str, home: &Path, files: &Path) -> Vec<(String, String)> {
     let own = home.join(".var/app").join(id);
     let mut env = vec![
@@ -114,7 +116,6 @@ pub fn environment(id: &str, home: &Path, files: &Path) -> Vec<(String, String)>
         ("XDG_CONFIG_HOME".into(), own.join("config").display().to_string()),
         ("XDG_DATA_HOME".into(), own.join("data").display().to_string()),
         ("XDG_CACHE_HOME".into(), own.join("cache").display().to_string()),
-        ("XDG_STATE_HOME".into(), own.join(".local/state").display().to_string()),
     ];
     let metadata = files
         .parent()
