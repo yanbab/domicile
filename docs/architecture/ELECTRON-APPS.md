@@ -1067,6 +1067,25 @@ Node as Electron builds it, rather than porting a Node to this V8:
 5. **App by app:** Joplin, Teams for Linux, Zulip and Signal. Done: none is in
    the quirks table.
 
+## Flatpak apps
+
+A Flatpak entry's `Exec` is `flatpak run … <id> @@u %U @@`, which leads to no
+wrapper and no `app.asar`. `domicile open --electron` recognizes it and goes
+to the deployment instead: `…/flatpak/app/<id>/current/active/files` of the
+user installation, then the system one, and there to the nearest `resources/`
+that holds an `app.asar` (or `app/package.json`), which also covers the
+`extra/` payload of extra-data apps.
+
+The app's main process runs outside the sandbox, in `electron-host`, with the
+environment the sandbox would give it: `FLATPAK_ID`, `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME` and `XDG_CACHE_HOME` under `~/.var/app/<id>`, and the
+`[Environment]` of the app's metadata. `XDG_STATE_HOME` stays the desktop's,
+because `electron-host` keeps the schemes an app registers there and the
+desktop reads them from its own.
+
+Not covered yet: `/app` paths in wrappers (the wrapper is skipped), the app's
+`-flags.conf`, `flatpak override`s, and any confinement of the main process.
+
 ## Apps inspected
 
 Inspected 2026-11-13: every `.node` file's imports and every window's
