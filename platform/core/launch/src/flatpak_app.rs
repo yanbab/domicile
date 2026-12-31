@@ -69,6 +69,19 @@ pub fn run_of(argv: &[String]) -> Option<Run> {
     Some(Run { id, args })
 }
 
+/// The script an app's own executable is: Electron gives it as `exe`, and
+/// apps write it where they start themselves (an autostart entry), so it runs
+/// the app on the engine again, with the arguments it was given.
+pub fn launcher(domicile: &Path, target: &str, id: &str) -> String {
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    format!(
+        "#!/bin/sh\nexec {} open --electron {} -- flatpak run {} \"$@\"\n",
+        quoted(&domicile.display().to_string()),
+        quoted(target),
+        quoted(id),
+    )
+}
+
 /// The directory `/app` is for `id`: `…/app/<id>/current/active/files` of the
 /// first installation that has it.
 pub fn files_of(id: &str, installations: &Installations) -> Option<PathBuf> {
@@ -107,12 +120,16 @@ pub fn resources_in(files: &Path) -> Option<PathBuf> {
 /// What the sandbox would set for `id`: its own `FLATPAK_ID` and XDG
 /// directories under `~/.var/app/<id>`, then the `[Environment]` of the app's
 /// metadata (`files/../metadata`), so `userData` is where the app keeps it.
-/// `XDG_STATE_HOME` stays the desktop's: `electron-host` keeps the schemes an
-/// app registers there, and the desktop reads them from its own.
-pub fn environment(id: &str, home: &Path, files: &Path) -> Vec<(String, String)> {
+/// `HOME` is that directory too, so what an app writes under `~` stays out of
+/// the user's. `XDG_STATE_HOME` stays the desktop's, `state`: `electron-host`
+/// keeps the schemes an app registers there, and the desktop reads them from
+/// its own.
+pub fn environment(id: &str, home: &Path, state: &Path, files: &Path) -> Vec<(String, String)> {
     let own = home.join(".var/app").join(id);
     let mut env = vec![
         ("FLATPAK_ID".to_string(), id.to_string()),
+        ("HOME".into(), own.display().to_string()),
+        ("XDG_STATE_HOME".into(), state.display().to_string()),
         ("XDG_CONFIG_HOME".into(), own.join("config").display().to_string()),
         ("XDG_DATA_HOME".into(), own.join("data").display().to_string()),
         ("XDG_CACHE_HOME".into(), own.join("cache").display().to_string()),
@@ -197,12 +214,24 @@ mod tests {
         let files = files_of("io.x.Y", &installs).unwrap();
         let resources = resources_in(&files).unwrap();
         assert!(resources.ends_with("files/freetube/resources"));
-        let env = environment("io.x.Y", Path::new("/home/u"), &files);
+        let env = environment("io.x.Y", Path::new("/home/u"), Path::new("/state"), &files);
         let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         assert_eq!(get("XDG_CONFIG_HOME"), Some("/home/u/.var/app/io.x.Y/config"));
         assert_eq!(get("FLATPAK_ID"), Some("io.x.Y"));
+        assert_eq!(get("HOME"), Some("/home/u/.var/app/io.x.Y"));
+        assert_eq!(get("XDG_STATE_HOME"), Some("/state"));
         assert_eq!(get("ELECTRON_TRASH"), Some("gio"));
         assert_eq!(files_of("io.z.Z", &installs), None);
+    }
+
+    #[test]
+    fn the_launcher_runs_the_app_again_with_its_arguments() {
+        let text = launcher(Path::new("/usr/bin/domicile"), "io.x.Y.desktop", "io.x.Y");
+        assert_eq!(
+            text,
+            "#!/bin/sh\nexec '/usr/bin/domicile' open --electron 'io.x.Y.desktop' -- flatpak run 'io.x.Y' \"$@\"\n"
+        );
+        assert!(launcher(Path::new("/a'b/domicile"), "t", "i").contains("'/a'\\''b/domicile'"));
     }
 
     #[test]

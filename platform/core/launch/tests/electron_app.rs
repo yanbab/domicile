@@ -56,6 +56,7 @@ fn an_entry_leads_through_its_program_to_resources() {
             args: vec!["-s".into()],
             command: Some(vec![slack.display().to_string(), "-s".into()]),
             env: Vec::new(),
+            confined: None,
         })
     );
 }
@@ -727,4 +728,15 @@ fn a_flatpak_entry_leads_to_its_deployment_and_its_sandbox_environment() {
         .env
         .contains(&("XDG_CONFIG_HOME".into(), "/home/u/.var/app/io.x.Y/config".into())));
     assert!(found.env.contains(&("ELECTRON_TRASH".into(), "gio".into())));
+    assert!(found
+        .env
+        .contains(&("HOME".into(), "/home/u/.var/app/io.x.Y".into())));
+    // The desktop's, not the sandbox's: the host keeps schemes there.
+    let state = found.env.iter().find(|(key, _)| key == "XDG_STATE_HOME");
+    assert!(state.is_some_and(|(_, value)| !value.contains(".var/app")));
+    let confined = found.confined.as_ref().unwrap();
+    assert!(confined
+        .read_write
+        .contains(&PathBuf::from("/home/u/.var/app/io.x.Y")));
+    assert!(confined.read_only.contains(&canonical(active.join("files"))));
 }

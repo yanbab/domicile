@@ -42,6 +42,9 @@ pub struct ElectronApp {
     /// under `~/.var/app/<id>`, its metadata's `[Environment]`); empty for any
     /// other app. See [`crate::flatpak_app`].
     pub env: Vec<(String, String)>,
+    /// What a Flatpak app's main process may reach, which it would in its own
+    /// sandbox. `None` for any other app.
+    pub confined: Option<crate::flatpak_confinement::Paths>,
 }
 
 /// Why no Electron app was found.
@@ -136,11 +139,31 @@ pub fn electron_app_in(
                 target: target.to_string(),
                 from: files.display().to_string(),
             })?;
+        let user_dirs = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"))
+            .join("user-dirs.dirs");
+        let user_dirs = fs::read_to_string(user_dirs).unwrap_or_default();
+        let state = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local/state"));
         return Ok(ElectronApp {
             resources,
             args: run.args,
             command: None,
-            env: flatpak_app::environment(&run.id, home, &files),
+            env: flatpak_app::environment(&run.id, home, &state, &files),
+            confined: Some(crate::flatpak_confinement::paths(
+                &run.id,
+                home,
+                &files,
+                &files
+                    .parent()
+                    .and_then(|deployment| fs::read_to_string(deployment.join("metadata")).ok())
+                    .unwrap_or_default(),
+                std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).as_deref(),
+                &state,
+                &user_dirs,
+            )),
         });
     }
     let start = match &argv {
@@ -165,6 +188,7 @@ pub fn electron_app_in(
             .unwrap_or_default(),
         command: argv,
         env: Vec::new(),
+        confined: None,
     })
 }
 
