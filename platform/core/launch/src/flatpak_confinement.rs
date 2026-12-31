@@ -20,6 +20,8 @@ pub const OFF: &str = "DOMICILE_FLATPAK_UNCONFINED";
 pub struct Paths {
     pub read_only: Vec<PathBuf>,
     pub read_write: Vec<PathBuf>,
+    /// Made before confining, as Flatpak makes `~/.var/app/<id>` on first run.
+    pub create: Vec<PathBuf>,
 }
 
 /// What every app needs of the host to run at all: its programs, libraries,
@@ -163,13 +165,17 @@ pub fn paths(
     }
     read_only.retain(|path| !taken.contains(path));
     read_write.retain(|path| !taken.contains(path));
-    Paths { read_only, read_write }
+    let create = vec![home.join(".var/app").join(id), state.join("domicile")];
+    Paths { read_only, read_write, create }
 }
 
 /// The Landlock ruleset for `paths`, made but not yet applied: apply it in the
 /// child with `restrict_self`. A path that doesn't exist is left out, as
 /// Flatpak does not mount one either.
 pub fn ruleset(paths: &Paths) -> Result<RulesetCreated, String> {
+    for path in &paths.create {
+        let _ = std::fs::create_dir_all(path);
+    }
     let abi = ABI::V3;
     let mut created = Ruleset::default()
         .handle_access(AccessFs::from_all(abi))
