@@ -70,6 +70,8 @@ pub mod electron_app;
 pub mod electron_host_run;
 pub mod electron_schemes;
 pub mod electron_wrapper;
+pub mod flatpak_app;
+pub mod flatpak_confinement;
 pub mod email;
 pub mod engine_log;
 pub mod engine_log_levels;

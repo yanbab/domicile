@@ -55,6 +55,8 @@ fn an_entry_leads_through_its_program_to_resources() {
             resources: canonical(root.path().join("opt/Slack/resources")),
             args: vec!["-s".into()],
             command: Some(vec![slack.display().to_string(), "-s".into()]),
+            env: Vec::new(),
+            confined: None,
         })
     );
 }
@@ -685,4 +687,56 @@ fn a_generic_electron_is_followed_to_the_app_whose_main_it_is_given() {
         found(&other),
         Err(ElectronError::NotElectron { .. })
     ));
+}
+
+#[test]
+fn a_flatpak_entry_leads_to_its_deployment_and_its_sandbox_environment() {
+    use domicile_launch::electron_app::electron_app_in;
+    use domicile_launch::flatpak_app::Installations;
+
+    let root = tempfile::tempdir().unwrap();
+    let active = root.path().join("flatpak/app/io.x.Y/x86_64/stable/abc");
+    write(&active, "files/freetube/resources/app.asar", "asar");
+    write(&active, "metadata", "[Environment]\nELECTRON_TRASH=gio\n");
+    fs::create_dir_all(root.path().join("flatpak/app/io.x.Y/current")).unwrap();
+    symlink(&active, root.path().join("flatpak/app/io.x.Y/current/active")).unwrap();
+    let apps = root.path().join("applications");
+    write(
+        &apps,
+        "io.x.Y.desktop",
+        &entry("/usr/bin/flatpak run --branch=stable --command=freetube io.x.Y @@u %U @@"),
+    );
+    let installations = Installations(vec![root.path().join("flatpak")]);
+    let home = Path::new("/home/u");
+
+    let found = electron_app_in(
+        "io.x.Y.desktop",
+        &[],
+        root.path(),
+        &[apps],
+        None,
+        Some((home, &installations)),
+    )
+    .unwrap();
+
+    assert_eq!(
+        found.resources,
+        canonical(active.join("files/freetube/resources"))
+    );
+    assert_eq!(found.command, None);
+    assert!(found
+        .env
+        .contains(&("XDG_CONFIG_HOME".into(), "/home/u/.var/app/io.x.Y/config".into())));
+    assert!(found.env.contains(&("ELECTRON_TRASH".into(), "gio".into())));
+    assert!(found
+        .env
+        .contains(&("HOME".into(), "/home/u/.var/app/io.x.Y".into())));
+    // The desktop's, not the sandbox's: the host keeps schemes there.
+    let state = found.env.iter().find(|(key, _)| key == "XDG_STATE_HOME");
+    assert!(state.is_some_and(|(_, value)| !value.contains(".var/app")));
+    let confined = found.confined.as_ref().unwrap();
+    assert!(confined
+        .read_write
+        .contains(&PathBuf::from("/home/u/.var/app/io.x.Y")));
+    assert!(confined.read_only.contains(&canonical(active.join("files"))));
 }

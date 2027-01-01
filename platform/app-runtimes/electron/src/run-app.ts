@@ -177,7 +177,8 @@ export const prepareApp = async (
       env,
       paths: electronPaths({
         env,
-        execPath: process.execPath,
+        // A Flatpak app's own executable, which opens it again, not Bun.
+        execPath: env.DOMICILE_ELECTRON_EXE ?? process.execPath,
         home,
         productName: pkg.productName,
         temp: tmpdir(),

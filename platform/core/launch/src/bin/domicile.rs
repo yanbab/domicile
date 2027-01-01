@@ -690,6 +690,22 @@ fn link_taken(url: &str) -> Result<bool, String> {
     }
 }
 
+/// Writes the script that is a Flatpak app's own executable, under its cache.
+fn write_launcher(
+    cache: &Path,
+    domicile: &Path,
+    target: &str,
+    id: &str,
+) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = cache.join("domicile/launch");
+    std::fs::create_dir_all(&dir)?;
+    let script = dir.join(id);
+    std::fs::write(&script, domicile_launch::flatpak_app::launcher(domicile, target, id))?;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+    Ok(script)
+}
+
 /// How long an app's wrappers may take to reach its program.
 const WRAPPERS_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -765,7 +781,53 @@ fn electron_opened(target: &str, command: &[String]) -> Result<ExitCode, String>
                 .envs(launch.env);
         }
         Some(Err(WrapperError::NotBash { .. })) | None => {
-            run.args(&app.args).envs(login);
+            run.args(&app.args).envs(login).envs(app.env.iter().cloned());
+            // A Flatpak app's main process reaches the files its Flatpak
+            // would show it, as Landlock allows; DOMICILE_FLATPAK_UNCONFINED
+            // runs it without.
+            if let Some(paths) = app
+                .confined
+                .as_ref()
+                .filter(|_| env(domicile_launch::flatpak_confinement::OFF).is_none())
+            {
+                match domicile_launch::flatpak_confinement::ruleset(paths) {
+                    Ok(ruleset) => {
+                        use std::os::unix::process::CommandExt;
+                        let ruleset = std::sync::Mutex::new(Some(ruleset));
+                        // SAFETY: only `restrict_self`, a system call, runs
+                        // between the fork and the exec.
+                        unsafe {
+                            run.pre_exec(move || {
+                                let taken = ruleset.lock().ok().and_then(|mut held| held.take());
+                                match taken {
+                                    Some(ruleset) => ruleset
+                                        .restrict_self()
+                                        .map(drop)
+                                        .map_err(std::io::Error::other),
+                                    None => Ok(()),
+                                }
+                            });
+                        }
+                    }
+                    Err(why) => {
+                        return Err(couldnt_open(format!("cannot confine it: {why}")));
+                    }
+                }
+            }
+            // A Flatpak app's own executable is a script that opens it again:
+            // the host's is Bun, which no autostart entry should start.
+            let flatpak_id = app.env.iter().find(|(key, _)| key == "FLATPAK_ID");
+            if let (Some((_, id)), Some(cache)) = (
+                flatpak_id,
+                app.env.iter().find(|(key, _)| key == "XDG_CACHE_HOME"),
+            ) {
+                match write_launcher(Path::new(&cache.1), &recorder, target, id) {
+                    Ok(script) => {
+                        run.env("DOMICILE_ELECTRON_EXE", script);
+                    }
+                    Err(why) => eprintln!("domicile: {target} has no executable of its own: {why}"),
+                }
+            }
         }
         Some(Err(why)) => {
             eprintln!("domicile: {target} runs on the engine without what its wrappers set: {why}");

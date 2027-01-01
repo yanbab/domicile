@@ -18,6 +18,8 @@ pub fn process_env(name: &str) -> Option<String> {
         "DOMICILE_ENGINE" => std::env::var("DOMICILE_ENGINE"),
         "DOMICILE_PERFETTO" => std::env::var("DOMICILE_PERFETTO"),
         "DOMICILE_SHELLS" => std::env::var("DOMICILE_SHELLS"),
+        // Runs a Flatpak app's main process unconfined (flatpak_confinement.rs).
+        "DOMICILE_FLATPAK_UNCONFINED" => std::env::var("DOMICILE_FLATPAK_UNCONFINED"),
         // How the desktop starts.
         "DOMICILE_ENGINE_ARGS" => std::env::var("DOMICILE_ENGINE_ARGS"),
         "DOMICILE_PAGE" => std::env::var("DOMICILE_PAGE"),
