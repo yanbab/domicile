@@ -1077,14 +1077,38 @@ that holds an `app.asar` (or `app/package.json`), which also covers the
 `extra/` payload of extra-data apps.
 
 The app's main process runs outside the sandbox, in `electron-host`, with the
-environment the sandbox would give it: `FLATPAK_ID`, `XDG_CONFIG_HOME`,
-`XDG_DATA_HOME` and `XDG_CACHE_HOME` under `~/.var/app/<id>`, and the
-`[Environment]` of the app's metadata. `XDG_STATE_HOME` stays the desktop's,
-because `electron-host` keeps the schemes an app registers there and the
-desktop reads them from its own.
+environment the sandbox would give it: `FLATPAK_ID`, `HOME` set to
+`~/.var/app/<id>`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` under
+it, and the `[Environment]` of the app's metadata. `XDG_STATE_HOME` stays the
+desktop's, because `electron-host` keeps the schemes an app registers there and
+the desktop reads them from its own. `HOME` keeps what the app writes under
+`~` (autostart entries, native-messaging files) inside its own directory.
 
-Not covered yet: `/app` paths in wrappers (the wrapper is skipped), the app's
-`-flags.conf`, `flatpak override`s, and any confinement of the main process.
+Relaunching the app (an autostart entry, a second launch) goes through a small
+script that `domicile` writes to `$XDG_CACHE_HOME/domicile/launch/<id>` and
+hands to the host as `DOMICILE_ELECTRON_EXE`; it runs `domicile open --electron`
+again instead of the host's own `bun`.
+
+### Confinement
+
+Flatpak's sandbox no longer surrounds the main process, so `domicile` confines
+it with Landlock (the `landlock` crate, ABI V3) before it runs, in the child
+between `fork` and `exec`. The app may read the system (`/usr`, `/etc`, `/lib*`,
+`/opt`, `/proc`, `/sys`) and its own deployment, and read and write `/tmp`,
+`/var/tmp`, `/dev`, `~/.var/app/<id>`, the desktop's `domicile` state
+directory and `$XDG_RUNTIME_DIR`. On top of that come the metadata's
+`[Context] filesystems=` entries: `home`, `host`, `host-os`, `host-etc`,
+`~/x`, absolute paths, the `xdg-*` names (localized folders are read from
+`user-dirs.dirs`), the `:ro`, `:rw` and `:create` modes, and `!` negations.
+A path that doesn't exist is left out, as Flatpak leaves it out of its mounts;
+the app's own `~/.var/app/<id>` is made first, as Flatpak does on first run.
+If the kernel can't confine, the app doesn't open. `DOMICILE_FLATPAK_UNCONFINED=1`
+turns it off.
+
+Not covered yet: the session D-Bus (`$XDG_RUNTIME_DIR` is read-write, so the
+bus socket is reachable; the plan is `xdg-dbus-proxy` with the metadata's bus
+policies), `/app` paths in wrappers (the wrapper is skipped), the app's
+`-flags.conf`, and `flatpak override`s.
 
 ## Apps inspected
 
